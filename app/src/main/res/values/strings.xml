@@ -1,3 +1,11 @@
 <resources>
-    <string name="app_name">mobdev</string>
+    <string name="app_name">Contacts</string>
+    <string name="no_permission">нет разрешения на контакты</string>
+    <string name="no_name">нет имени</string>
+    <string name="no_phone">нет телефона</string>
+    <string name="email_text">email: %1$s</string>
+    <string name="no_email">нет email</string>
+    <string name="contact_info_title">информация о контакте</string>
+    <string name="refresh">обновить контакты</string>
+    <string name="ok">ок</string>
 </resources>

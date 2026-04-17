@@ -1,180 +1,123 @@
 package io.github.mobdev
 
+import android.Manifest
+import android.content.pm.PackageManager
 import android.os.Bundle
+import android.widget.TextView
+import android.widget.Button
+import android.app.AlertDialog
+import android.widget.LinearLayout
+import android.view.LayoutInflater
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
-import io.github.mobdev.databinding.ActivityMainBinding
-import java.text.DecimalFormat
+import androidx.core.content.ContextCompat
+import androidx.recyclerview.widget.LinearLayoutManager
+import androidx.recyclerview.widget.RecyclerView
 
 class MainActivity : AppCompatActivity() {
 
-    private lateinit var binding: ActivityMainBinding
+    private lateinit var recyclerView: RecyclerView
+    private lateinit var statusText: TextView
+    private lateinit var refreshButton: Button
 
-    private var currentInput = ""
-    private var firstNumber: Double? = null
-    private var operator: String? = null
-    private var isResultShown = false
-
-    private val decimalFormat = DecimalFormat("#.##########")
+    // launcher для запроса разрешения
+    private val permissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            loadContacts()
+        } else {
+            statusText.text = getString(R.string.no_permission)
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        setContentView(R.layout.activity_main)
 
-        binding = ActivityMainBinding.inflate(layoutInflater)
-        setContentView(binding.root)
+        recyclerView = findViewById(R.id.recyclerView)
+        statusText = findViewById(R.id.statusText)
+        refreshButton = findViewById(R.id.refreshButton)
 
-        // восстановление состояния после поворота экрана
-        if (savedInstanceState != null) {
-            currentInput = savedInstanceState.getString("input", "")
-            operator = savedInstanceState.getString("operator")
-            isResultShown = savedInstanceState.getBoolean("isResultShown", false)
+        recyclerView.layoutManager = LinearLayoutManager(this)
 
-            if (savedInstanceState.containsKey("first")) {
-                firstNumber = savedInstanceState.getDouble("first")
-            }
-
-            binding.resultText.text = when {
-                currentInput.isNotEmpty() -> currentInput
-                isResultShown && firstNumber != null -> decimalFormat.format(firstNumber!!)
-                firstNumber != null && operator != null -> decimalFormat.format(firstNumber!!)
-                else -> "0"
-            }
-        }
-
-        // кнопки цифр и точки
-        val numberButtons = listOf(
-            binding.btn0, binding.btn1, binding.btn2, binding.btn3, binding.btn4,
-            binding.btn5, binding.btn6, binding.btn7, binding.btn8, binding.btn9, binding.btnDot
-        )
-
-        for (button in numberButtons) {
-            button.setOnClickListener {
-                onNumberClick(button.text.toString())
-            }
-        }
-
-        // операции
-        binding.btnPlus.setOnClickListener { onOperatorClick("+") }
-        binding.btnMinus.setOnClickListener { onOperatorClick("-") }
-        binding.btnMultiply.setOnClickListener { onOperatorClick("*") }
-        binding.btnDivide.setOnClickListener { onOperatorClick("/") }
-
-        binding.btnEquals.setOnClickListener { onEqualsClick() }
-        binding.btnClear.setOnClickListener { clear() }
-    }
-
-    private fun onNumberClick(value: String) {
-        if (isResultShown) {
-            currentInput = ""
-            isResultShown = false
-        }
-
-        // разрешаем минус только в начале числа
-        if (value == "-" && currentInput.isEmpty()) {
-            currentInput = "-"
-            binding.resultText.text = currentInput
-            return
-        }
-
-        // защита от нескольких точек
-        if (value == "." && currentInput.contains(".")) return
-
-        if (value == "." && currentInput.isEmpty()) {
-            currentInput = "0."
-        } else if (value != "-") {   // не добавляем минус повторно
-            currentInput += value
-        }
-
-        binding.resultText.text = currentInput
-    }
-
-    private fun onOperatorClick(op: String) {
-        // если сейчас пусто и можно начать отрицательное число - не делаем операцию
-        if (currentInput.isEmpty() && firstNumber == null && op == "-") {
-            currentInput = "-"
-            binding.resultText.text = "-"
-            return
-        }
-
-        if (currentInput.isEmpty() && firstNumber == null) return
-
-        // сохраняем текущее число как firstNumber
-        if (currentInput.isNotEmpty()) {
-            firstNumber = currentInput.toDoubleOrNull()
-        } else if (isResultShown && firstNumber != null) {
-            firstNumber = firstNumber
-        }
-
-        operator = op
-        currentInput = ""
-        isResultShown = false
-
-        // показываем предыдущее число пока вводим следующее
-        if (firstNumber != null) {
-            binding.resultText.text = decimalFormat.format(firstNumber!!)
+        refreshButton.setOnClickListener {
+            recyclerView.postDelayed({
+                checkPermission()
+            }, 500)
         }
     }
 
-    private fun onEqualsClick() {
-        if (firstNumber == null || operator == null || currentInput.isEmpty()) return
+    override fun onResume() {
+        super.onResume()
+        checkPermission()
+    }
 
-        try {
-            val secondNumber = currentInput.toDouble()
+    // проверка разрешения
+    private fun checkPermission() {
+        if (ContextCompat.checkSelfPermission(
+                this,
+                Manifest.permission.READ_CONTACTS
+            ) == PackageManager.PERMISSION_GRANTED
+        ) {
+            loadContacts()
+        } else {
+            permissionLauncher.launch(Manifest.permission.READ_CONTACTS)
+        }
+    }
 
-            var result = when (operator) {
-                "+" -> firstNumber!! + secondNumber
-                "-" -> firstNumber!! - secondNumber
-                "*" -> firstNumber!! * secondNumber
-                "/" -> {
-                    if (secondNumber == 0.0) {
-                        binding.resultText.text = "error"
-                        clearAfterError()
-                        return
-                    }
-                    firstNumber!! / secondNumber
+    // загрузка контактов
+    private fun loadContacts() {
+        val contacts = fetchAllContacts()
+
+        statusText.text = ""
+
+        // пересоздаем adapter каждый раз
+        val adapter = ContactAdapter(contacts) { contact ->
+
+            val view = LayoutInflater.from(this)
+                .inflate(R.layout.dialog_contact, null)
+
+            val nameText = view.findViewById<TextView>(R.id.nameText)
+            val phonesContainer = view.findViewById<LinearLayout>(R.id.phonesContainer)
+            val emailsContainer = view.findViewById<LinearLayout>(R.id.emailsContainer)
+
+            nameText.text = contact.name ?: getString(R.string.no_name)
+
+            phonesContainer.removeAllViews()
+            emailsContainer.removeAllViews()
+
+            if (contact.phones.isEmpty()) {
+                val tv = TextView(this)
+                tv.text = getString(R.string.no_phone)
+                phonesContainer.addView(tv)
+            } else {
+                contact.phones.forEach {
+                    val tv = TextView(this)
+                    tv.text = "• $it"
+                    phonesContainer.addView(tv)
                 }
-                else -> return
             }
 
-            val formattedResult = decimalFormat.format(result)
-
-            binding.resultText.text = formattedResult
-
-            currentInput = result.toString()
-            firstNumber = null
-            operator = null
-            isResultShown = true
-
-        } catch (e: Exception) {
-            binding.resultText.text = "error"
-            clearAfterError()
+            if (contact.emails.isEmpty()) {
+                val tv = TextView(this)
+                tv.text = getString(R.string.no_email)
+                emailsContainer.addView(tv)
+            } else {
+                contact.emails.forEach {
+                    val tv = TextView(this)
+                    tv.text = "• $it"
+                    emailsContainer.addView(tv)
+                }
+            }
+            // открытие окна с инфой
+            AlertDialog.Builder(this)
+                .setTitle(getString(R.string.contact_info_title))
+                .setView(view)
+                .setPositiveButton(getString(R.string.ok), null)
+                .show()
         }
-    }
 
-    private fun clearAfterError() {
-        currentInput = ""
-        firstNumber = null
-        operator = null
-        isResultShown = false
-    }
-
-    private fun clear() {
-        currentInput = ""
-        firstNumber = null
-        operator = null
-        isResultShown = false
-        binding.resultText.text = "0"
-    }
-
-    // сохранение состояния при повороте экрана
-    override fun onSaveInstanceState(outState: Bundle) {
-        super.onSaveInstanceState(outState)
-
-        outState.putString("input", currentInput)
-        outState.putString("operator", operator)
-        outState.putBoolean("isResultShown", isResultShown)
-
-        firstNumber?.let {
-            outState.putDouble("first", it)
-        }
+        recyclerView.adapter = adapter
     }
 }
