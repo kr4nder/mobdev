@@ -1,180 +1,295 @@
 package io.github.mobdev
 
+import android.content.res.Configuration
 import android.os.Bundle
+import android.view.View
+import androidx.activity.OnBackPressedCallback
+import androidx.activity.viewModels
 import androidx.appcompat.app.AppCompatActivity
-import io.github.mobdev.databinding.ActivityMainBinding
-import java.text.DecimalFormat
+import androidx.core.os.bundleOf
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.isVisible
+import androidx.fragment.app.FragmentContainerView
+import androidx.fragment.app.commit
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
+import androidx.navigation.NavController
+import androidx.navigation.fragment.NavHostFragment
+import androidx.navigation.navOptions
+import io.github.mobdev.chats.ChatsFragment
+import io.github.mobdev.image.ImageFragment
+import io.github.mobdev.messages.MessagesFragment
+import io.github.mobdev.session.SessionEvent
+import io.github.mobdev.session.SessionViewModel
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
 
+/**
+ * одна activity на всё приложение:
+ * - портрет: Navigation (login → chats → messages) + overlay для картинки
+ * - ландшафт: слева чаты, справа сообщения или «выберите чат»
+ */
 class MainActivity : AppCompatActivity() {
 
-    private lateinit var binding: ActivityMainBinding
-
-    private var currentInput = ""
-    private var firstNumber: Double? = null
-    private var operator: String? = null
-    private var isResultShown = false
-
-    private val decimalFormat = DecimalFormat("#.##########")
+    private val sessionViewModel: SessionViewModel by viewModels()
+    private var navController: NavController? = null
+    private var lastLandscapeChannel: String? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        WindowCompat.setDecorFitsSystemWindows(window, true)
+        setContentView(R.layout.activity_main)
+        bringContentToFront()
 
-        binding = ActivityMainBinding.inflate(layoutInflater)
-        setContentView(binding.root)
+        if (isLandscape()) {
+            setupLandscape()
+        } else {
+            setupPortrait()
+        }
 
-        // восстановление состояния после поворота экрана
+        setupBackPressed()
+        observeSession()
+
         if (savedInstanceState != null) {
-            currentInput = savedInstanceState.getString("input", "")
-            operator = savedInstanceState.getString("operator")
-            isResultShown = savedInstanceState.getBoolean("isResultShown", false)
-
-            if (savedInstanceState.containsKey("first")) {
-                firstNumber = savedInstanceState.getDouble("first")
-            }
-
-            binding.resultText.text = when {
-                currentInput.isNotEmpty() -> currentInput
-                isResultShown && firstNumber != null -> decimalFormat.format(firstNumber!!)
-                firstNumber != null && operator != null -> decimalFormat.format(firstNumber!!)
-                else -> "0"
-            }
-        }
-
-        // кнопки цифр и точки
-        val numberButtons = listOf(
-            binding.btn0, binding.btn1, binding.btn2, binding.btn3, binding.btn4,
-            binding.btn5, binding.btn6, binding.btn7, binding.btn8, binding.btn9, binding.btnDot
-        )
-
-        for (button in numberButtons) {
-            button.setOnClickListener {
-                onNumberClick(button.text.toString())
-            }
-        }
-
-        // операции
-        binding.btnPlus.setOnClickListener { onOperatorClick("+") }
-        binding.btnMinus.setOnClickListener { onOperatorClick("-") }
-        binding.btnMultiply.setOnClickListener { onOperatorClick("*") }
-        binding.btnDivide.setOnClickListener { onOperatorClick("/") }
-
-        binding.btnEquals.setOnClickListener { onEqualsClick() }
-        binding.btnClear.setOnClickListener { clear() }
-    }
-
-    private fun onNumberClick(value: String) {
-        if (isResultShown) {
-            currentInput = ""
-            isResultShown = false
-        }
-
-        // разрешаем минус только в начале числа
-        if (value == "-" && currentInput.isEmpty()) {
-            currentInput = "-"
-            binding.resultText.text = currentInput
-            return
-        }
-
-        // защита от нескольких точек
-        if (value == "." && currentInput.contains(".")) return
-
-        if (value == "." && currentInput.isEmpty()) {
-            currentInput = "0."
-        } else if (value != "-") {   // не добавляем минус повторно
-            currentInput += value
-        }
-
-        binding.resultText.text = currentInput
-    }
-
-    private fun onOperatorClick(op: String) {
-        // если сейчас пусто и можно начать отрицательное число - не делаем операцию
-        if (currentInput.isEmpty() && firstNumber == null && op == "-") {
-            currentInput = "-"
-            binding.resultText.text = "-"
-            return
-        }
-
-        if (currentInput.isEmpty() && firstNumber == null) return
-
-        // сохраняем текущее число как firstNumber
-        if (currentInput.isNotEmpty()) {
-            firstNumber = currentInput.toDoubleOrNull()
-        } else if (isResultShown && firstNumber != null) {
-            firstNumber = firstNumber
-        }
-
-        operator = op
-        currentInput = ""
-        isResultShown = false
-
-        // показываем предыдущее число пока вводим следующее
-        if (firstNumber != null) {
-            binding.resultText.text = decimalFormat.format(firstNumber!!)
+            restoreUiFromSession()
+        } else if (!sessionViewModel.state.value.isLoggedIn) {
+            sessionViewModel.tryAutoLogin()
         }
     }
 
-    private fun onEqualsClick() {
-        if (firstNumber == null || operator == null || currentInput.isEmpty()) return
+    // true, если сейчас горизонтальная ориентация
+    private fun isLandscape(): Boolean =
+        resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
 
-        try {
-            val secondNumber = currentInput.toDouble()
+    // подключает Navigation Component для портрета
+    private fun setupPortrait() {
+        val navHostFragment = supportFragmentManager
+            .findFragmentById(R.id.nav_host_fragment) as NavHostFragment
+        navController = navHostFragment.navController
+    }
 
-            var result = when (operator) {
-                "+" -> firstNumber!! + secondNumber
-                "-" -> firstNumber!! - secondNumber
-                "*" -> firstNumber!! * secondNumber
-                "/" -> {
-                    if (secondNumber == 0.0) {
-                        binding.resultText.text = "error"
-                        clearAfterError()
-                        return
+    // слева список чатов, справа - сообщения или заглушка
+    private fun setupLandscape() {
+        if (supportFragmentManager.findFragmentById(R.id.chats_container) == null) {
+            supportFragmentManager.commit {
+                replace(R.id.chats_container, ChatsFragment())
+            }
+        }
+        updateLandscapeDetail()
+    }
+
+    /** реакция на вход/выход и на открытие картинки / смену канала */
+    private fun observeSession() {
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                launch {
+                    sessionViewModel.events.collect { event ->
+                        when (event) {
+                            SessionEvent.NavigateToChats -> onLoggedIn()
+                            SessionEvent.NavigateToLogin -> onLoggedOut()
+                            else -> Unit
+                        }
                     }
-                    firstNumber!! / secondNumber
                 }
-                else -> return
+                launch {
+                    sessionViewModel.state
+                        .map { it.fullscreenImagePath }
+                        .distinctUntilChanged()
+                        .collect { path ->
+                            if (path != null) {
+                                showImageOverlay(path)
+                            } else {
+                                hideImageOverlay()
+                            }
+                        }
+                }
+                launch {
+                    sessionViewModel.state
+                        .map { it.selectedChannel }
+                        .distinctUntilChanged()
+                        .collect {
+                            if (isLandscape()) {
+                                updateLandscapeDetail()
+                            }
+                        }
+                }
             }
-
-            val formattedResult = decimalFormat.format(result)
-
-            binding.resultText.text = formattedResult
-
-            currentInput = result.toString()
-            firstNumber = null
-            operator = null
-            isResultShown = true
-
-        } catch (e: Exception) {
-            binding.resultText.text = "error"
-            clearAfterError()
         }
     }
 
-    private fun clearAfterError() {
-        currentInput = ""
-        firstNumber = null
-        operator = null
-        isResultShown = false
-    }
-
-    private fun clear() {
-        currentInput = ""
-        firstNumber = null
-        operator = null
-        isResultShown = false
-        binding.resultText.text = "0"
-    }
-
-    // сохранение состояния при повороте экрана
-    override fun onSaveInstanceState(outState: Bundle) {
-        super.onSaveInstanceState(outState)
-
-        outState.putString("input", currentInput)
-        outState.putString("operator", operator)
-        outState.putBoolean("isResultShown", isResultShown)
-
-        firstNumber?.let {
-            outState.putDouble("first", it)
+    // после поворота или пересоздания activity восстанавливает экран из ViewModel
+    private fun restoreUiFromSession() {
+        val state = sessionViewModel.state.value
+        if (state.isLoggedIn) {
+            onLoggedIn()
+        } else {
+            onLoggedOut()
         }
+        state.fullscreenImagePath?.let { showImageOverlay(it) }
+    }
+
+    // переход на чаты или открытый канал после успешного входа
+    private fun onLoggedIn() {
+        if (isLandscape()) {
+            updateLandscapeDetail()
+        } else {
+            val nav = navController ?: return
+            val channel = sessionViewModel.state.value.selectedChannel
+            if (channel != null) {
+                nav.navigate(
+                    R.id.messagesFragment,
+                    bundleOf("channel" to channel),
+                    navOptions {
+                        popUpTo(R.id.loginFragment) { inclusive = true }
+                    },
+                )
+            } else {
+                nav.navigate(
+                    R.id.chatsFragment,
+                    null,
+                    navOptions {
+                        popUpTo(R.id.loginFragment) { inclusive = true }
+                    },
+                )
+            }
+        }
+    }
+
+    // возврат на экран логина
+    private fun onLoggedOut() {
+        hideImageOverlay()
+        if (isLandscape()) {
+            sessionViewModel.clearSelectedChannel()
+            updateLandscapeDetail()
+        } else {
+            val nav = navController ?: return
+            nav.navigate(
+                R.id.loginFragment,
+                null,
+                navOptions {
+                    popUpTo(nav.graph.startDestinationId) { inclusive = true }
+                    launchSingleTop = true
+                },
+            )
+        }
+    }
+
+    // вызывается из ChatsFragment при клике по каналу
+    fun onChannelSelected(channel: String) {
+        if (isLandscape()) {
+            updateLandscapeDetail()
+        } else {
+            navController?.navigate(
+                R.id.messagesFragment,
+                bundleOf("channel" to channel),
+            )
+        }
+    }
+
+    // кнопка «к чатам» в портрете - закрывает экран сообщений
+    fun navigateToChatsPortrait() {
+        sessionViewModel.clearSelectedChannel()
+        navController?.popBackStack(R.id.chatsFragment, false)
+    }
+
+    // показывает MessagesFragment справа или текст «выберите чат»
+    private fun updateLandscapeDetail() {
+        val placeholder = findViewById<View>(R.id.select_chat_placeholder) ?: return
+        val messagesContainer = findViewById<FragmentContainerView>(R.id.messages_container) ?: return
+        val channel = sessionViewModel.state.value.selectedChannel
+        if (channel == null) {
+            placeholder.isVisible = true
+            messagesContainer.isVisible = false
+            lastLandscapeChannel = null
+            val existing = supportFragmentManager.findFragmentById(R.id.messages_container)
+            if (existing != null) {
+                supportFragmentManager.commit { remove(existing) }
+            }
+        } else {
+            placeholder.isVisible = false
+            messagesContainer.isVisible = true
+            if (channel != lastLandscapeChannel) {
+                supportFragmentManager.commit {
+                    replace(R.id.messages_container, MessagesFragment.newInstance(channel))
+                }
+                lastLandscapeChannel = channel
+            }
+        }
+    }
+
+    // полноэкранная картинка поверх всего (отдельный FragmentContainerView)
+    fun showImageOverlay(path: String) {
+        val overlay = findViewById<View>(R.id.image_overlay) ?: return
+        val tag = "image_overlay"
+        val existing = supportFragmentManager.findFragmentByTag(tag)
+        if (existing == null) {
+            supportFragmentManager.commit {
+                replace(R.id.image_overlay, ImageFragment.newInstance(path), tag)
+            }
+        }
+        overlay.visibility = View.VISIBLE
+        overlay.isClickable = true
+        overlay.isFocusable = true
+        overlay.bringToFront()
+        applyWindowInsetsToOverlay(overlay)
+    }
+
+    // убирает overlay, чтобы снова работали кнопки под ним
+    fun hideImageOverlay() {
+        val overlay = findViewById<View>(R.id.image_overlay) ?: return
+        val fragment = supportFragmentManager.findFragmentById(R.id.image_overlay)
+        if (fragment != null) {
+            supportFragmentManager.commit { remove(fragment) }
+        }
+        overlay.visibility = View.GONE
+        overlay.isClickable = false
+        overlay.isFocusable = false
+        bringContentToFront()
+    }
+
+    /** когда картинка скрыта, overlay не должен перехватывать нажатия по кнопкам снизу */
+    private fun bringContentToFront() {
+        findViewById<View>(R.id.nav_host_fragment)?.bringToFront()
+        findViewById<View>(R.id.main_content)?.bringToFront()
+    }
+
+    // отступы под статус-бар для кнопки «закрыть» на картинке
+    private fun applyWindowInsetsToOverlay(overlay: View) {
+        ViewCompat.setOnApplyWindowInsetsListener(overlay) { view, insets ->
+            val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
+            view.setPadding(bars.left, bars.top, bars.right, bars.bottom)
+            insets
+        }
+        ViewCompat.requestApplyInsets(overlay)
+    }
+
+    // логика системной кнопки «назад» по ТЗ (картинка → чат → выход)
+    private fun setupBackPressed() {
+        onBackPressedDispatcher.addCallback(
+            this,
+            object : OnBackPressedCallback(true) {
+                override fun handleOnBackPressed() {
+                    when {
+                        sessionViewModel.state.value.fullscreenImagePath != null -> {
+                            sessionViewModel.closeImage()
+                            hideImageOverlay()
+                        }
+                        isLandscape() && sessionViewModel.state.value.selectedChannel != null -> {
+                            sessionViewModel.clearSelectedChannel()
+                            updateLandscapeDetail()
+                        }
+                        !isLandscape() && navController?.currentDestination?.id == R.id.messagesFragment -> {
+                            sessionViewModel.clearSelectedChannel()
+                            navigateToChatsPortrait()
+                        }
+                        else -> finish()
+                    }
+                }
+            },
+        )
     }
 }

@@ -1,3 +1,21 @@
 <resources>
     <string name="app_name">mobdev</string>
+    <string name="hint_login">Логин</string>
+    <string name="hint_password">Пароль</string>
+    <string name="action_login">Войти</string>
+    <string name="action_logout">Выход</string>
+    <string name="action_send">Отправить</string>
+    <string name="action_back_to_chats">К чатам</string>
+    <string name="hint_message">Сообщение</string>
+    <string name="select_chat">Выберите чат</string>
+    <string name="error_invalid_credentials">Неверный логин / пароль</string>
+    <string name="error_generic">Произошла ошибка</string>
+    <string name="dialog_ok">OK</string>
+    <string name="loading">Загрузка…</string>
+    <string name="channel_list_title">Чаты</string>
+    <string name="close_image">Закрыть</string>
+    <string name="channel_create_label">создать канал</string>
+    <string name="hint_channel_name">имя</string>
+    <string name="action_open_channel">Открыть</string>
+    <string name="error_empty_channel">Введите имя канала</string>
 </resources>
