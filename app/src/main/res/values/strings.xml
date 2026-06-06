@@ -18,4 +18,7 @@
     <string name="hint_channel_name">имя</string>
     <string name="action_open_channel">Открыть</string>
     <string name="error_empty_channel">Введите имя канала</string>
+    <string name="offline_mode">Нет сети — показаны сохранённые данные</string>
+    <string name="message_queued">Сообщение сохранено и отправится при появлении сети</string>
+    <string name="error_offline_login">Нет сети. Войти можно только с ранее сохранённым логином и паролем</string>
 </resources>

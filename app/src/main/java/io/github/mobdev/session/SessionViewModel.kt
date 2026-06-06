@@ -4,8 +4,11 @@ import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.viewModelScope
+import io.github.mobdev.ChatApplication
+import io.github.mobdev.R
 import io.github.mobdev.data.LoginRequest
 import io.github.mobdev.data.Network
+import io.github.mobdev.data.NetworkMonitor
 import io.github.mobdev.data.TokenHolder
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -17,6 +20,8 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import retrofit2.HttpException
+import java.io.IOException
+import java.net.UnknownHostException
 
 /** общее состояние «сессии» на всё приложение (activity-scoped) */
 data class SessionState(
@@ -45,6 +50,8 @@ class SessionViewModel(
 ) : AndroidViewModel(application) {
 
     private val credentialsStore = CredentialsStore(application)
+    private val networkMonitor: NetworkMonitor =
+        (application as ChatApplication).networkMonitor
     private val api = Network.api
 
     private val _state = MutableStateFlow(
@@ -64,21 +71,49 @@ class SessionViewModel(
                 onUnauthorized()
             }
         }
+        viewModelScope.launch {
+            networkMonitor.isOnline.collect { online ->
+                if (online && _state.value.isLoggedIn && TokenHolder.token == null) {
+                    refreshTokenSilently()
+                }
+            }
+        }
     }
 
-    /** если логин/пароль уже сохранены — входим без показа экрана */
+    /** если логин/пароль сохранены — входим (онлайн через api, офлайн локально) */
     fun tryAutoLogin() {
         if (_state.value.isLoggedIn || _state.value.isLoading) return
         viewModelScope.launch {
             val creds = credentialsStore.credentials.first() ?: return@launch
-            loginInternal(creds.username, creds.password, saveCredentials = false, skipUiOnSuccess = true)
+            if (networkMonitor.isCurrentlyOnline()) {
+                loginInternal(creds.username, creds.password, saveCredentials = false)
+            } else {
+                loginOffline(creds.username)
+            }
         }
     }
 
     // вход по кнопке на экране логина, сохраняет пароль в DataStore
     fun login(username: String, password: String) {
         viewModelScope.launch {
-            loginInternal(username, password, saveCredentials = true, skipUiOnSuccess = false)
+            val trimmedUser = username.trim()
+            if (!networkMonitor.isCurrentlyOnline()) {
+                val stored = credentialsStore.credentials.first()
+                if (stored != null &&
+                    stored.username == trimmedUser &&
+                    stored.password == password
+                ) {
+                    loginOffline(trimmedUser)
+                } else {
+                    _events.emit(
+                        SessionEvent.ShowError(
+                            getApplication<Application>().getString(R.string.error_offline_login),
+                        ),
+                    )
+                }
+                return@launch
+            }
+            loginInternal(trimmedUser, password, saveCredentials = true)
         }
     }
 
@@ -87,7 +122,6 @@ class SessionViewModel(
         username: String,
         password: String,
         saveCredentials: Boolean,
-        skipUiOnSuccess: Boolean,
     ) {
         _state.update { it.copy(isLoading = true) }
         try {
@@ -115,15 +149,60 @@ class SessionViewModel(
             }
         } catch (e: Exception) {
             _state.update { it.copy(isLoading = false) }
-            _events.emit(SessionEvent.ShowError(e.message ?: "Error"))
+            val stored = credentialsStore.credentials.first()
+            if (stored != null &&
+                stored.username == username.trim() &&
+                stored.password == password &&
+                isNetworkError(e)
+            ) {
+                loginOffline(username)
+                return
+            }
+            _events.emit(
+                SessionEvent.ShowError(
+                    e.message ?: getApplication<Application>().getString(R.string.error_generic),
+                ),
+            )
         }
     }
+
+    // вход без сети: только локальная сессия, данные из Room
+    private suspend fun loginOffline(username: String) {
+        TokenHolder.clearToken()
+        _state.update {
+            it.copy(
+                username = username.trim(),
+                isLoggedIn = true,
+                isLoading = false,
+            )
+        }
+        _events.emit(SessionEvent.NavigateToChats)
+    }
+
+    // при появлении сети получаем токен, если были в офлайн-сессии
+    private suspend fun refreshTokenSilently() {
+        val creds = credentialsStore.credentials.first() ?: return
+        try {
+            val token = api.login(LoginRequest(creds.username, creds.password)).trim()
+                .removePrefix("token:").trim()
+                .trim('"', '\'')
+            TokenHolder.token = token
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun isNetworkError(e: Exception): Boolean =
+        e is UnknownHostException ||
+            e is IOException ||
+            e.cause is UnknownHostException
 
     /** выход: токен забываем, логин/пароль в DataStore остаются */
     fun logout() {
         viewModelScope.launch {
             try {
-                api.logout()
+                if (networkMonitor.isCurrentlyOnline()) {
+                    api.logout()
+                }
             } catch (_: Exception) {
             }
             TokenHolder.clearToken()
@@ -163,8 +242,9 @@ class SessionViewModel(
         persistNavigation()
     }
 
-    // сработало при 401 — нужен повторный вход
+    // сработало при 401 — нужен повторный вход (только если есть сеть)
     private fun onUnauthorized() {
+        if (!networkMonitor.isCurrentlyOnline()) return
         _state.update { it.copy(isLoggedIn = false) }
         viewModelScope.launch {
             _events.emit(SessionEvent.NavigateToLogin)

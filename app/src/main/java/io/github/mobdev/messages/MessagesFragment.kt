@@ -90,6 +90,7 @@ class MessagesFragment : Fragment() {
                 launch {
                     messagesViewModel.state.collect { state ->
                         binding.progressTop.isVisible = state.isLoadingMore
+                        binding.offlineBanner.isVisible = state.isOffline
                         adapter.submitList(state.messages)
                         if (
                             state.messages.isNotEmpty() &&
@@ -105,6 +106,14 @@ class MessagesFragment : Fragment() {
                     messagesViewModel.sendEvents.collect { event ->
                         when (event) {
                             SendMessageEvent.Success -> binding.inputMessage.text?.clear()
+                            SendMessageEvent.Queued -> {
+                                binding.inputMessage.text?.clear()
+                                Snackbar.make(
+                                    binding.root,
+                                    R.string.message_queued,
+                                    Snackbar.LENGTH_SHORT,
+                                ).show()
+                            }
                             is SendMessageEvent.Failed -> Snackbar.make(
                                 binding.root,
                                 event.message.ifBlank { getString(R.string.error_generic) },

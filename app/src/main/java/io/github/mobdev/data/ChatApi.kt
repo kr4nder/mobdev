@@ -22,7 +22,6 @@ interface ChatApi {
     suspend fun getChannels(): List<String>
 
     /**
-     * личная переписка (входящие и исходящие) — в этой лабе не используется.
      * нужен X-Auth-Token; путь: GET /inbox/&lt;имя пользователя&gt;
      */
     // @GET("inbox/{username}")
@@ -37,7 +36,7 @@ interface ChatApi {
         @Query("reverse") reverse: Boolean = false,
     ): List<Message>
 
-    // отправить текст (или картинку через multipart — у нас только текст)
+    // отправить текст
     @POST("messages")
     suspend fun sendMessage(@Body message: SendMessageRequest): ResponseBody
 

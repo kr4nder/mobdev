@@ -9,6 +9,7 @@ import androidx.recyclerview.widget.RecyclerView
 import io.github.mobdev.ImageLoaderFactory
 import io.github.mobdev.R
 import io.github.mobdev.data.Message
+import io.github.mobdev.data.local.isPending
 import io.github.mobdev.data.imageLink
 import io.github.mobdev.data.textContent
 import io.github.mobdev.databinding.ItemMessageImageBinding
@@ -69,7 +70,11 @@ class MessagesAdapter(
 
         // одна ячейка с текстом, свои — справа
         fun bind(message: Message, outgoing: Boolean) {
-            binding.textAuthor.text = message.from
+            binding.textAuthor.text = if (message.isPending()) {
+                "${message.from} · …"
+            } else {
+                message.from
+            }
             binding.textBody.text = message.textContent().orEmpty()
             styleBubble(binding.root, binding.textBody, outgoing)
             (binding.root as LinearLayout).gravity = if (outgoing) Gravity.END else Gravity.START

@@ -6,7 +6,7 @@ import com.squareup.moshi.JsonWriter
 import com.squareup.moshi.Moshi
 import com.squareup.moshi.Types
 
-/** вручную пишем json для POST /messages — так надёжнее, чем через reflection */
+/** вручную пишем json для POST /messages  */
 class SendMessageRequestAdapter : JsonAdapter<SendMessageRequest>() {
     override fun fromJson(reader: JsonReader): SendMessageRequest? {
         throw UnsupportedOperationException("Send-only adapter")

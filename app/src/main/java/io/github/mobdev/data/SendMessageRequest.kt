@@ -4,7 +4,7 @@ import com.squareup.moshi.Json
 
 /**
  * отдельная модель для отправки текста (без поля id).
- * сервер ждёт data.Text с большой буквы — см. [SendMessageRequestAdapter].
+ * сервер ждёт data.Text с большой буквы  [SendMessageRequestAdapter].
  */
 data class SendMessageRequest(
     val from: String,

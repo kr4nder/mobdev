@@ -30,8 +30,8 @@ import kotlinx.coroutines.launch
 
 /**
  * одна activity на всё приложение:
- * - портрет: Navigation (login → chats → messages) + overlay для картинки
- * - ландшафт: слева чаты, справа сообщения или «выберите чат»
+ * - портрет: Navigation (login - chats - messages) + overlay для картинки
+ * - ландшафт: слева чаты, справа сообщения или "выберите чат"
  */
 class MainActivity : AppCompatActivity() {
 

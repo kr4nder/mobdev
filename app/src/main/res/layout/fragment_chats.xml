@@ -28,7 +28,17 @@
             android:layout_height="wrap_content"
             android:text="@string/action_logout" />
 
-    </LinearLayout>
+        </LinearLayout>
+
+    <TextView
+        android:id="@+id/offlineBanner"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:background="#FFF3E0"
+        android:padding="6dp"
+        android:text="@string/offline_mode"
+        android:textSize="12sp"
+        android:visibility="gone" />
 
     <androidx.recyclerview.widget.RecyclerView
         android:id="@+id/recyclerChannels"
